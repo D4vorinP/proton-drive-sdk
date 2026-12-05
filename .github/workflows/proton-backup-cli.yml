@@ -1,0 +1,47 @@
+name: Proton Backup CLI
+
+on:
+  push:
+    tags: ['proton-backup-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # The CHANGELOG at cli/v0.9.0 still names 0.8.0, so both versions are set here; change them with the base release.
+      CLI_BASE_VERSION: 0.9.0
+      JS_VERSION: 0.22.2
+      CLI_APP_VERSION_NAME: external-drive-proton_backup
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the SDK
+        working-directory: client/js
+        run: bun install --frozen-lockfile && bun run build
+      - name: Install the account package
+        working-directory: incubating/account/js
+        run: bun install --frozen-lockfile
+      - name: Test the CLI
+        working-directory: cli
+        run: bun install --frozen-lockfile && bun run test
+      - name: Build the CLI
+        working-directory: cli
+        run: |
+          export CLI_VERSION="$CLI_BASE_VERSION-stable+$(git rev-parse --short=8 HEAD)"
+          bun run build bun-linux-x64-baseline
+      - name: Release
+        working-directory: cli/release/linux-x64-baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha512sum proton-drive > proton-drive.sha512
+          gh release create "$GITHUB_REF_NAME" proton-drive proton-drive.sha512 --title "$GITHUB_REF_NAME" \
+            --notes "Proton Drive CLI $CLI_BASE_VERSION for Proton Backup, built from $GITHUB_SHA."
