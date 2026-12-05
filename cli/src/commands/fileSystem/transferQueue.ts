@@ -128,6 +128,18 @@ function getItemUid(item: QueueItem<unknown>): string | undefined {
 }
 
 export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
+    private readonly excluded: RegExp[];
+
+    constructor(
+        logger: Logger,
+        summary: TransferSummary,
+        handlers: TransferQueueHandlers<{ parentNode: NodeEntity }>,
+        excludeNames: string[] = [],
+    ) {
+        super(logger, summary, handlers);
+        this.excluded = excludeNames.map(namePattern);
+    }
+
     async enqueueLocalPaths(localPaths: string[], parentNode: NodeEntity): Promise<void> {
         for (const localPath of localPaths) {
             const expanded = await resolveLocalPaths(localPath);
@@ -145,7 +157,7 @@ export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
         }
         const entries = await readdir(absolutePath, { withFileTypes: true });
         for (const ent of entries) {
-            if (ent.name === '.' || ent.name === '..') {
+            if (ent.name === '.' || ent.name === '..' || this.excluded.some((pattern) => pattern.test(ent.name))) {
                 continue;
             }
             const childPath = path.join(absolutePath, ent.name);
@@ -168,6 +180,11 @@ export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
             throw new ValidationError(`Not a regular file or directory: ${absolutePath}`);
         }
     }
+}
+
+function namePattern(pattern: string): RegExp {
+    const parts = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
+    return new RegExp(`^${parts.join('.*')}$`, 's');
 }
 
 function assertLocalPathIsUploadable(absolutePath: string, stats: Stats): void {
