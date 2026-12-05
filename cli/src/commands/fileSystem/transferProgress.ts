@@ -2,8 +2,10 @@ import { formatSize, sanitizeTerminalText } from 'src/cli/formatters';
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
+export type FileOutcome = 'uploaded' | 'skipped' | 'failed' | 'retry';
+
 export interface TransferProgressInterface {
-    trackItem(name: string, size?: number): TransferProgressItem;
+    trackItem(name: string, size?: number, localPath?: string): TransferProgressItem;
 
     /** Pause the progress display. Use for prompts for the user. */
     pause(): void;
@@ -14,7 +16,7 @@ export interface TransferProgressInterface {
 
 export interface TransferProgressItem {
     onProgress: (uploadedBytes: number) => void;
-    onFinished: () => void;
+    onFinished: (outcome?: FileOutcome) => void;
 }
 
 export function createTransferProgress(getSummaryLine: () => string): TransferProgressInterface {

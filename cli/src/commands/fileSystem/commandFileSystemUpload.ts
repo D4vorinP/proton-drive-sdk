@@ -20,7 +20,13 @@ import {
     getConflictChoicesHelp,
     TransferConflictResolver,
 } from './transferConflictResolver';
-import { createTransferProgress, TransferProgressInterface, TransferProgressItem } from './transferProgress';
+import { createJsonLineProgress } from './jsonLineProgress';
+import {
+    createTransferProgress,
+    FileOutcome,
+    TransferProgressInterface,
+    TransferProgressItem,
+} from './transferProgress';
 import { type QueueItemDirectory, type QueueItemFile, UploadQueue } from './transferQueue';
 import { TransferSummary } from './transferSummary';
 
@@ -110,6 +116,11 @@ export class CommandFileSystemUpload implements Command {
             default: false,
             help: 'Skip generating thumbnails.',
         },
+        'progress-lines': {
+            type: 'boolean',
+            default: false,
+            help: 'With --json, write a JSON line to stderr for each file as it uploads.',
+        },
     };
 
     async action({
@@ -124,6 +135,7 @@ export class CommandFileSystemUpload implements Command {
             'file-conflict-strategy': fileConflictStrategy,
             'folder-conflict-strategy': folderConflictStrategy,
             'skip-thumbnails': skipThumbnails,
+            'progress-lines': progressLines,
         },
     }: ActionArgs) {
         if (args.length < 2) {
@@ -144,7 +156,11 @@ export class CommandFileSystemUpload implements Command {
         const parentNode = await paths.getNode(parentPathString, SUPPORTED_REMOTE_PATH_TYPES);
 
         const summary = new TransferSummary('upload');
-        const progress = json ? undefined : createTransferProgress(() => summary.formatProgressLine());
+        const progress = json
+            ? progressLines
+                ? createJsonLineProgress((line) => process.stderr.write(line))
+                : undefined
+            : createTransferProgress(() => summary.formatProgressLine());
 
         const conflictResolver = new TransferConflictResolver(logger, {
             fileStrategyChoices: FILE_CONFLICT_STRATEGIES,
@@ -249,7 +265,8 @@ export class CommandFileSystemUpload implements Command {
         let newRevisionForNodeUid: string | undefined;
 
         while (true) {
-            const progressTracker = ctx.progress?.trackItem(item.baseName, file.size);
+            const progressTracker = ctx.progress?.trackItem(item.baseName, file.size, item.localPath);
+            let outcome: FileOutcome = 'failed';
 
             try {
                 const uploader = newRevisionForNodeUid
@@ -264,6 +281,7 @@ export class CommandFileSystemUpload implements Command {
 
                 await controller.completion();
                 ctx.metrics?.reportUploadVerifierAttempt();
+                outcome = 'uploaded';
                 return file.size;
             } catch (error: unknown) {
                 if (!(error instanceof NodeWithSameNameExistsValidationError)) {
@@ -278,27 +296,32 @@ export class CommandFileSystemUpload implements Command {
                 // If the existing node is already the same file, automatically skip the upload.
                 const existingSha1 = existingNode.activeRevision?.claimedDigests?.sha1;
                 if (existingSha1 === metadata.expectedSha1) {
+                    outcome = 'skipped';
                     return false;
                 }
 
                 const choice = await ctx.conflictResolver.resolve(item.baseName, ConflictTargetKind.File);
                 switch (choice) {
                     case ConflictChoice.Skip:
+                        outcome = 'skipped';
                         return false;
                     case ConflictChoice.CreateNewRevision:
                         newRevisionForNodeUid = existingNodeUid;
+                        outcome = 'retry';
                         break;
                     case ConflictChoice.TrashRemote:
                         await this.trashConflictingNode(ctx, existingNode);
+                        outcome = 'retry';
                         break;
                     case ConflictChoice.Rename:
                         name = await ctx.sdk.getAvailableName(item.parentNode, item.baseName);
+                        outcome = 'retry';
                         break;
                     default:
                         throw new ValidationError(`Unexpected conflict choice: ${choice}`);
                 }
             } finally {
-                progressTracker?.onFinished();
+                progressTracker?.onFinished(outcome);
             }
         }
     }

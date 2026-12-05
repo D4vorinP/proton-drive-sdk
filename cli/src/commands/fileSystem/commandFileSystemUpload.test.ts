@@ -1,4 +1,11 @@
-import { MemberRole, NodeEntity, NodeType, ThumbnailType, ValidationError } from '@protontech/drive-sdk';
+import {
+    MemberRole,
+    NodeEntity,
+    NodeType,
+    NodeWithSameNameExistsValidationError,
+    ThumbnailType,
+    ValidationError,
+} from '@protontech/drive-sdk';
 import { getMockLogger } from '@protontech/drive-sdk/tests/logger';
 
 jest.mock('../../cli', () => ({
@@ -9,10 +16,17 @@ jest.mock('./transferProgress', () => ({
 }));
 jest.mock('./digest');
 jest.mock('./generateThumbnails');
+jest.mock('./mediaType', () => ({
+    getLocalFileMediaType: () => 'application/octet-stream',
+}));
+jest.mock('@protontech/drive-sdk/additionalNodeMetadata', () => ({
+    generateAdditionalNodeMetadata: async () => ({}),
+}));
 
-import { getFileMetadata } from './commandFileSystemUpload';
+import { CommandFileSystemUpload, getFileMetadata } from './commandFileSystemUpload';
 import { getSha1 } from './digest';
 import { generateThumbnails } from './generateThumbnails';
+import { ConflictChoice } from './transferConflictResolver';
 import type { QueueItemFile } from './transferQueue';
 
 const getSha1Mock = getSha1 as jest.MockedFunction<typeof getSha1>;
@@ -170,5 +184,111 @@ describe('getFileMetadata', () => {
         ).rejects.toThrow(
             'Failed to generate thumbnails (use --skip-thumbnails to upload without thumbnails): decode failed',
         );
+    });
+});
+
+describe('uploadFile outcome', () => {
+    const logger = getMockLogger();
+    const item: QueueItemFile<{ parentNode: NodeEntity }> = {
+        kind: 'file',
+        localPath: '/src/d/a.bin',
+        baseName: 'a.bin',
+        parentNode: mockFolderNode('parent', 'p1'),
+    };
+    const uploaderThatWorks = { uploadFromStream: async () => ({ completion: async () => {} }) };
+    const sameName = () => new NodeWithSameNameExistsValidationError('exists', 2500, 'n1');
+
+    beforeAll(() => {
+        globalThis.Bun = { file: () => ({ size: 10, lastModified: 0, stream: jest.fn() }) } as any;
+    });
+
+    beforeEach(() => {
+        getSha1Mock.mockReset();
+        getSha1Mock.mockResolvedValue('local-sha1');
+    });
+
+    function upload(sdk: object, choice = ConflictChoice.Skip) {
+        const events: unknown[][] = [];
+        const progress = {
+            trackItem: (name: string, size?: number, localPath?: string) => {
+                events.push(['track', name, size, localPath]);
+                return { onProgress: () => {}, onFinished: (outcome?: string) => events.push(['finished', outcome]) };
+            },
+            pause: () => {},
+            resume: () => {},
+            dispose: () => {},
+        };
+        const ctx = {
+            logger,
+            sdk,
+            json: true,
+            skipThumbnails: true,
+            progress,
+            uploadQueue: {},
+            conflictResolver: { resolve: async () => choice },
+        };
+        const result = (new CommandFileSystemUpload() as any).uploadFile(ctx, item);
+        return { events, result };
+    }
+
+    it('reports an upload that went through as uploaded, naming the local path', async () => {
+        const { events, result } = upload({ getFileUploader: async () => uploaderThatWorks });
+        await expect(result).resolves.toBe(10);
+        expect(events).toEqual([
+            ['track', 'a.bin', 10, '/src/d/a.bin'],
+            ['finished', 'uploaded'],
+        ]);
+    });
+
+    it('reports a file already on Drive with the same SHA-1 as skipped', async () => {
+        const sdk = {
+            getFileUploader: async () => {
+                throw sameName();
+            },
+            getNode: async () => ({ activeRevision: { claimedDigests: { sha1: 'local-sha1' } } }),
+        };
+        const { events, result } = upload(sdk);
+        await expect(result).resolves.toBe(false);
+        expect(events.at(-1)).toEqual(['finished', 'skipped']);
+    });
+
+    it('reports an error as failed and still throws it', async () => {
+        const { events, result } = upload({
+            getFileUploader: async () => {
+                throw new Error('boom');
+            },
+        });
+        await expect(result).rejects.toThrow('boom');
+        expect(events.at(-1)).toEqual(['finished', 'failed']);
+    });
+
+    it('reports an error while resolving a conflict as failed', async () => {
+        const sdk = {
+            getFileUploader: async () => {
+                throw sameName();
+            },
+            getNode: async () => {
+                throw new Error('lost');
+            },
+        };
+        const { events, result } = upload(sdk);
+        await expect(result).rejects.toThrow('lost');
+        expect(events.at(-1)).toEqual(['finished', 'failed']);
+    });
+
+    it('reports a new revision after a conflict as a retry, then uploaded', async () => {
+        const sdk = {
+            getFileUploader: async () => {
+                throw sameName();
+            },
+            getNode: async () => ({ activeRevision: { claimedDigests: { sha1: 'other' } } }),
+            getFileRevisionUploader: async () => uploaderThatWorks,
+        };
+        const { events, result } = upload(sdk, ConflictChoice.CreateNewRevision);
+        await expect(result).resolves.toBe(10);
+        expect(events.filter((event) => event[0] === 'finished')).toEqual([
+            ['finished', 'retry'],
+            ['finished', 'uploaded'],
+        ]);
     });
 });
