@@ -1,4 +1,4 @@
-import type { Stats } from 'node:fs';
+import type { Dirent, Stats } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -128,16 +128,18 @@ function getItemUid(item: QueueItem<unknown>): string | undefined {
 }
 
 export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
-    private readonly excluded: RegExp[];
+    private readonly excludedFolders: RegExp[];
+    private readonly excludedFiles: RegExp[];
 
     constructor(
         logger: Logger,
         summary: TransferSummary,
         handlers: TransferQueueHandlers<{ parentNode: NodeEntity }>,
-        excludeNames: string[] = [],
+        exclude: { folders?: string[]; files?: string[] } = {},
     ) {
         super(logger, summary, handlers);
-        this.excluded = excludeNames.map(namePattern);
+        this.excludedFolders = (exclude.folders ?? []).map(namePattern);
+        this.excludedFiles = (exclude.files ?? []).map(namePattern);
     }
 
     async enqueueLocalPaths(localPaths: string[], parentNode: NodeEntity): Promise<void> {
@@ -157,12 +159,17 @@ export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
         }
         const entries = await readdir(absolutePath, { withFileTypes: true });
         for (const ent of entries) {
-            if (ent.name === '.' || ent.name === '..' || this.excluded.some((pattern) => pattern.test(ent.name))) {
+            if (ent.name === '.' || ent.name === '..' || this.isExcluded(ent)) {
                 continue;
             }
             const childPath = path.join(absolutePath, ent.name);
             await this.enqueueLocalPath(childPath, parentNode, parentStats.dev);
         }
+    }
+
+    private isExcluded(ent: Dirent): boolean {
+        const patterns = ent.isDirectory() ? this.excludedFolders : ent.isFile() ? this.excludedFiles : [];
+        return patterns.some((pattern) => pattern.test(ent.name));
     }
 
     private async enqueueLocalPath(absolutePath: string, parentNode: NodeEntity, parentDevice?: number): Promise<void> {

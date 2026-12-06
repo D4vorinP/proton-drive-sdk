@@ -293,9 +293,9 @@ describe('uploadFile outcome', () => {
     });
 });
 
-describe('exclude-name option', () => {
-    it('can be given more than once', () => {
-        expect(new CommandFileSystemUpload().options['exclude-name']).toMatchObject({
+describe('exclude options', () => {
+    it.each(['exclude-folder', 'exclude-file'])('%s can be given more than once', (name) => {
+        expect(new CommandFileSystemUpload().options[name]).toMatchObject({
             type: 'string',
             multiple: true,
             default: [],

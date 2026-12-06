@@ -389,10 +389,18 @@ describe('UploadQueue', () => {
         expect(q['queue'][0]).toMatchObject({ kind: 'file', baseName: 'kid' });
     });
 
-    it('enqueueLocalDirectoryChildren leaves out children whose name matches an exclude pattern', async () => {
-        const kids = ['@eaDir', '#recycle', 'keep.txt', 'mail@home.txt', 'x#recycle'].map(
-            (name) => ({ name, isDirectory: () => false, isFile: () => true }) as Dirent,
-        );
+    it('enqueueLocalDirectoryChildren leaves out folders and files by their own exclude patterns', async () => {
+        const folder = (name: string) => ({ name, isDirectory: () => true, isFile: () => false }) as Dirent;
+        const file = (name: string) => ({ name, isDirectory: () => false, isFile: () => true }) as Dirent;
+        const kids = [
+            folder('@eaDir'),
+            file('@todo.md'),
+            folder('#recycle'),
+            folder('x#recycle'),
+            file('mail@home.txt'),
+            file('a.tmp'),
+            folder('b.tmp'),
+        ];
         lstatMock.mockResolvedValueOnce(mockDirLstatResult(42));
         readdirMock.mockResolvedValueOnce(kids as unknown as ReaddirDirents);
         lstatMock.mockResolvedValue(mockFileLstatResult(42));
@@ -400,10 +408,10 @@ describe('UploadQueue', () => {
             getMockLogger(),
             testSummary(),
             { onDirectory: jest.fn(async () => true), startFile: jest.fn(async () => 0) },
-            ['@*', '#recycle'],
+            { folders: ['@*', '#recycle'], files: ['*.tmp'] },
         );
         await q.enqueueLocalDirectoryChildren('/parent', parent);
-        expect(q['queue'].map((item) => item.baseName)).toEqual(['keep.txt', 'mail@home.txt', 'x#recycle']);
+        expect(q['queue'].map((item) => item.baseName)).toEqual(['@todo.md', 'x#recycle', 'mail@home.txt', 'b.tmp']);
     });
 
     it('enqueueLocalDirectoryChildren rejects children on another device (mount point)', async () => {

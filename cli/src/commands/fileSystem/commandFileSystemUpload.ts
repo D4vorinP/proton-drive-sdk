@@ -121,11 +121,17 @@ export class CommandFileSystemUpload implements Command {
             default: false,
             help: 'With --json, write a JSON line to stderr for each file as it uploads.',
         },
-        'exclude-name': {
+        'exclude-folder': {
             type: 'string',
             multiple: true,
             default: [],
-            help: 'Leave out files and folders inside the uploaded folders whose name matches this pattern (* matches any characters). Can be given more than once.',
+            help: 'Leave out folders inside the uploaded folders whose name matches this pattern (* matches any characters). Can be given more than once.',
+        },
+        'exclude-file': {
+            type: 'string',
+            multiple: true,
+            default: [],
+            help: 'Leave out files inside the uploaded folders whose name matches this pattern (* matches any characters). Can be given more than once.',
         },
     };
 
@@ -142,7 +148,8 @@ export class CommandFileSystemUpload implements Command {
             'folder-conflict-strategy': folderConflictStrategy,
             'skip-thumbnails': skipThumbnails,
             'progress-lines': progressLines,
-            'exclude-name': excludeNames,
+            'exclude-folder': excludeFolders,
+            'exclude-file': excludeFiles,
         },
     }: ActionArgs) {
         if (args.length < 2) {
@@ -191,7 +198,7 @@ export class CommandFileSystemUpload implements Command {
             startFile: async (item) => {
                 return await this.uploadFile(ctx, item);
             },
-        }, excludeNames);
+        }, { folders: excludeFolders, files: excludeFiles });
 
         const ctx: UploadContext = {
             logger,
