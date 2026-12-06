@@ -3,6 +3,7 @@ import { ValidationError } from '@protontech/drive-sdk';
 import { type ActionArgs, type Command, Options, PathType } from '../../cli';
 import { createLocalFolder, type DownloadContext, downloadRemoteFile, ensureDirectory } from './downloadOperations';
 import { assertValidDownloadRoot } from './downloadPathValidation';
+import { createJsonLineProgress } from './jsonLineProgress';
 import { resolveLocalPaths } from './localPath';
 import { ConflictChoice, getConflictChoicesHelp, TransferConflictResolver } from './transferConflictResolver';
 import { createTransferProgress } from './transferProgress';
@@ -40,6 +41,11 @@ export class CommandFileSystemDownload implements Command {
             allowedValues: getConflictChoicesHelp(FOLDER_CONFLICT_STRATEGIES),
             help: 'Conflict strategy applied to folders.',
         },
+        'progress-lines': {
+            type: 'boolean',
+            default: false,
+            help: 'With --json, write a JSON line to stderr for each file as it downloads.',
+        },
     };
 
     async action({
@@ -52,6 +58,7 @@ export class CommandFileSystemDownload implements Command {
             json,
             'file-conflict-strategy': fileConflictStrategy,
             'folder-conflict-strategy': folderConflictStrategy,
+            'progress-lines': progressLines,
         },
     }: ActionArgs) {
         const remotePathStrings = args.slice(0, -1);
@@ -69,7 +76,11 @@ export class CommandFileSystemDownload implements Command {
         await ensureDirectory(downloadRoot);
 
         const summary = new TransferSummary('download');
-        const progress = json ? undefined : createTransferProgress(() => summary.formatProgressLine());
+        const progress = json
+            ? progressLines
+                ? createJsonLineProgress((line) => process.stderr.write(line))
+                : undefined
+            : createTransferProgress(() => summary.formatProgressLine());
 
         const conflictResolver = new TransferConflictResolver(logger, {
             fileStrategyChoices: FILE_CONFLICT_STRATEGIES,

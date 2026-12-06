@@ -2,7 +2,7 @@ import { formatSize, sanitizeTerminalText } from 'src/cli/formatters';
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-export type FileOutcome = 'uploaded' | 'skipped' | 'failed' | 'retry';
+export type FileOutcome = 'uploaded' | 'downloaded' | 'skipped' | 'failed' | 'retry';
 
 export interface TransferProgressInterface {
     trackItem(name: string, size?: number, localPath?: string): TransferProgressItem;

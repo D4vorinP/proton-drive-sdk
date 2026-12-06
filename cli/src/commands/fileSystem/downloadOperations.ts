@@ -19,7 +19,7 @@ import {
     ConflictTargetKind,
     TransferConflictResolver,
 } from './transferConflictResolver';
-import { TransferProgressInterface } from './transferProgress';
+import { type FileOutcome, TransferProgressInterface } from './transferProgress';
 import { type QueueItemDirectory, type QueueItemFile } from './transferQueue';
 
 export type DownloadContext = {
@@ -162,7 +162,8 @@ async function downloadToPath(
         locked: false,
     };
 
-    const progressTracker = ctx.progress?.trackItem(item.baseName, verification.fileSize);
+    const progressTracker = ctx.progress?.trackItem(item.baseName, verification.fileSize, item.localPath);
+    let outcome: FileOutcome = 'failed';
 
     const controller = downloader.downloadToStream(writableStream, (downloadedBytes) => {
         progressTracker?.onProgress?.(downloadedBytes);
@@ -172,6 +173,7 @@ async function downloadToPath(
         await controller.completion();
         await writer.end();
         await verifyDownload(ctx, localPath, verification);
+        outcome = 'downloaded';
     } catch (error: unknown) {
         await unlink(localPath).catch((unlinkError) => {
             ctx.logger.error(`Failed to delete local file: ${localPath}`, unlinkError);
@@ -179,7 +181,7 @@ async function downloadToPath(
         await writer.end(error instanceof Error ? error : new Error('Unknown error', { cause: error }));
         throw error;
     } finally {
-        progressTracker?.onFinished();
+        progressTracker?.onFinished(outcome);
     }
 
     return file.size;

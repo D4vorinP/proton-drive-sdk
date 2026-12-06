@@ -16,7 +16,7 @@ export function createJsonLineProgress(write: (line: string) => void): TransferP
                     if (outcome === 'retry') {
                         return;
                     }
-                    if (outcome === 'uploaded') {
+                    if (outcome === 'uploaded' || outcome === 'downloaded') {
                         sent = size;
                     }
                     tell(outcome);

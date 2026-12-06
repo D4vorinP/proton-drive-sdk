@@ -389,6 +389,46 @@ describe('downloadRemoteFile', () => {
         });
     });
 
+    it('tracks a download under its local path and ends it as downloaded', async () => {
+        const item = fileItem('report.txt');
+        const progressItem = { onProgress: jest.fn(), onFinished: jest.fn() };
+        const progress = {
+            trackItem: jest.fn(() => progressItem),
+            pause: jest.fn(),
+            resume: jest.fn(),
+            dispose: jest.fn(),
+        };
+
+        await downloadRemoteFile(downloadContext({ progress }), item);
+
+        expect(progress.trackItem).toHaveBeenCalledWith(item.baseName, 512, item.localPath);
+        expect(progressItem.onFinished).toHaveBeenCalledWith('downloaded');
+    });
+
+    it('ends a failed download as failed', async () => {
+        const downloader = {
+            downloadToStream: jest.fn(() => ({
+                completion: jest.fn().mockRejectedValue(new Error('network error')),
+            })),
+        } as unknown as FileDownloader;
+        const progressItem = { onProgress: jest.fn(), onFinished: jest.fn() };
+        const progress = {
+            trackItem: jest.fn(() => progressItem),
+            pause: jest.fn(),
+            resume: jest.fn(),
+            dispose: jest.fn(),
+        };
+
+        await expect(
+            downloadRemoteFile(
+                downloadContext({ progress, getFileRevisionDownloader: jest.fn(async () => downloader) }),
+                fileItem('report.txt'),
+            ),
+        ).rejects.toThrow('network error');
+
+        expect(progressItem.onFinished).toHaveBeenCalledWith('failed');
+    });
+
     it('downloads a specific revision and verifies it against that revision', async () => {
         const item = fileItem('report.txt', {
             revision: {

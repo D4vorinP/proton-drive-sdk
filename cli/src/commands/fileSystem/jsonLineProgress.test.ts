@@ -27,6 +27,16 @@ describe('createJsonLineProgress', () => {
         expect(lines[2]).toBe('{"progress":{"path":"/src/a.bin","size":10,"sent":10,"done":"uploaded"}}\n');
     });
 
+    it('ends a downloaded file with sent equal to its size', () => {
+        const { lines, progress } = sink();
+        const item = progress.trackItem('x', 10, '/r/x');
+        item.onProgress(4);
+        item.onFinished('downloaded');
+        expect(JSON.parse(lines[lines.length - 1]!)).toEqual({
+            progress: { path: '/r/x', size: 10, sent: 10, done: 'downloaded' },
+        });
+    });
+
     it('ends skipped and failed files with the bytes sent so far', () => {
         const { lines, progress } = sink();
         progress.trackItem('a.bin', 10, '/src/a.bin').onFinished('skipped');
