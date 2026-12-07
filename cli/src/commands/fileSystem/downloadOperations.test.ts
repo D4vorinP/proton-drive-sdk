@@ -20,6 +20,7 @@ import {
     downloadRemoteFile,
     ensureDirectory,
 } from './downloadOperations';
+import { createJsonLineProgress } from './jsonLineProgress';
 import {
     ConflictChoice,
     ConflictTargetKind,
@@ -405,6 +406,22 @@ describe('downloadRemoteFile', () => {
         expect(progressItem.onFinished).toHaveBeenCalledWith('downloaded');
     });
 
+    it('writes the progress lines of a renamed download under the path it landed at', async () => {
+        mockCaseInsensitiveEntries(['report.txt']);
+        const lines: string[] = [];
+        const renamedPath = path.join(downloadRoot, 'report (1).txt');
+
+        await downloadRemoteFile(
+            downloadContext({
+                progress: createJsonLineProgress((line) => lines.push(line)),
+                conflictResolver: createConflictResolver({ forcedFileStrategy: ConflictChoice.Rename }),
+            }),
+            fileItem('report.txt'),
+        );
+
+        expect(lines.map((line) => JSON.parse(line).progress.path)).toEqual([renamedPath, renamedPath, renamedPath]);
+    });
+
     it('ends a failed download as failed', async () => {
         const downloader = {
             downloadToStream: jest.fn(() => ({
@@ -425,6 +442,23 @@ describe('downloadRemoteFile', () => {
                 fileItem('report.txt'),
             ),
         ).rejects.toThrow('network error');
+
+        expect(progressItem.onFinished).toHaveBeenCalledWith('failed');
+    });
+
+    it('ends a download that fails its checksum as failed', async () => {
+        getSha1Mock.mockResolvedValue('different-sha1');
+        const progressItem = { onProgress: jest.fn(), onFinished: jest.fn() };
+        const progress = {
+            trackItem: jest.fn(() => progressItem),
+            pause: jest.fn(),
+            resume: jest.fn(),
+            dispose: jest.fn(),
+        };
+
+        await expect(downloadRemoteFile(downloadContext({ progress }), fileItem('report.txt'))).rejects.toBeInstanceOf(
+            IntegrityError,
+        );
 
         expect(progressItem.onFinished).toHaveBeenCalledWith('failed');
     });

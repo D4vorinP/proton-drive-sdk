@@ -162,7 +162,7 @@ async function downloadToPath(
         locked: false,
     };
 
-    const progressTracker = ctx.progress?.trackItem(item.baseName, verification.fileSize, item.localPath);
+    const progressTracker = ctx.progress?.trackItem(item.baseName, verification.fileSize, localPath);
     let outcome: FileOutcome = 'failed';
 
     const controller = downloader.downloadToStream(writableStream, (downloadedBytes) => {
