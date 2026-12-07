@@ -104,7 +104,7 @@ export async function downloadRemoteFile(
     return downloadToPath(ctx, item, start.downloader, start.targetPath, start.verification);
 }
 
-// A caller that counts files from the progress lines would otherwise wait forever for a file that never started.
+// Without an end line, a caller counting files from the progress lines keeps listing this file as waiting.
 function reportUnstarted(ctx: DownloadContext, item: QueueItemFile<DownloadFileData>, outcome: FileOutcome): void {
     const size = (item.revision ?? item.remoteNode.activeRevision)?.claimedSize ?? 0;
     ctx.progress?.trackItem(item.baseName, size, item.localPath).onFinished(outcome);
