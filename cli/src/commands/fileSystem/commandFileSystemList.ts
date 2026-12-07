@@ -49,8 +49,8 @@ export class CommandFileSystemList implements Command {
         if (type && !nodeType) {
             throw new ValidationError(`Invalid node type: ${type}`);
         }
-        if (recursive && path.type !== PathType.MyFiles) {
-            throw new ValidationError('Use --recursive with a path in /my-files');
+        if (recursive && !listsAFolder(path)) {
+            throw new ValidationError('Use --recursive with a folder in /my-files, below /devices or below /shared-with-me');
         }
 
         switch (path.type) {
@@ -59,17 +59,13 @@ export class CommandFileSystemList implements Command {
                 await printIterable(rootPaths, json, (item) => console.log(sanitizeTerminalText(item.path)));
                 break;
             case PathType.MyFiles:
-                if (recursive) {
-                    await this.printTree(sdk, paths, pathString, { json, nodeType });
-                } else {
-                    await this.printChildren(sdk, paths, pathString, { json, nodeType });
-                }
+                await this.printFolder(sdk, paths, pathString, { json, nodeType }, recursive);
                 break;
             case PathType.Devices:
                 if (path.fullPath === `/${PathType.Devices}`) {
                     await this.printDevices(sdk, { json });
                 } else {
-                    await this.printChildren(sdk, paths, pathString, { json });
+                    await this.printFolder(sdk, paths, pathString, { json }, recursive);
                 }
                 break;
             case PathType.SharedByMe:
@@ -83,7 +79,7 @@ export class CommandFileSystemList implements Command {
                 if (path.fullPath === `/${PathType.SharedWithMe}`) {
                     await this.printSharedWithMe(sdk, { json });
                 } else {
-                    await this.printChildren(sdk, paths, pathString, { json });
+                    await this.printFolder(sdk, paths, pathString, { json }, recursive);
                 }
                 break;
             case PathType.Trash:
@@ -121,6 +117,20 @@ export class CommandFileSystemList implements Command {
 
     private async printDevices(sdk: ProtonDriveClient, options: { json: boolean }) {
         await printIterable(sdk.iterateDevices(), options.json, (device) => this.printDeviceHuman(device));
+    }
+
+    private async printFolder(
+        sdk: ProtonDriveClient,
+        paths: Paths,
+        pathString: string,
+        options: { json: boolean; nodeType?: NodeType },
+        recursive: boolean,
+    ) {
+        if (recursive) {
+            await this.printTree(sdk, paths, pathString, options);
+        } else {
+            await this.printChildren(sdk, paths, pathString, options);
+        }
     }
 
     private async printChildren(
@@ -179,6 +189,13 @@ export class CommandFileSystemList implements Command {
             sanitizeTerminalText(`${device.type} ${device.name.ok ? device.name.value : device.name.error.name}`),
         );
     }
+}
+
+function listsAFolder(path: { type: PathType; fullPath: string }): boolean {
+    if (path.type === PathType.MyFiles) {
+        return true;
+    }
+    return (path.type === PathType.Devices || path.type === PathType.SharedWithMe) && path.fullPath !== `/${path.type}`;
 }
 
 async function* walkTree(sdk: ProtonDriveClient, top: NodeEntity, nodeType?: NodeType): AsyncGenerator<Listed> {

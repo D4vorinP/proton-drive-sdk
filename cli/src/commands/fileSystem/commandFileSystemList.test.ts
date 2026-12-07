@@ -41,8 +41,15 @@ function driveOf(children: Record<string, NodeEntity[]>) {
     return { sdk, listed };
 }
 
+function typeOf(path: string): PathType {
+    if (path === '/') {
+        return PathType.Root;
+    }
+    return Object.values(PathType).find((type) => path === `/${type}` || path.startsWith(`/${type}/`)) ?? PathType.MyFiles;
+}
+
 const paths = {
-    getPath: (path: string) => ({ type: path === '/' ? PathType.Root : PathType.MyFiles, fullPath: path }),
+    getPath: (path: string) => ({ type: typeOf(path), fullPath: path }),
     getNode: async () => top,
     rootPaths: ['/my-files'],
 };
@@ -149,9 +156,24 @@ describe('filesystem list --recursive', () => {
         expect(items.map((item: { path: string }) => item.path).sort()).toEqual(['a.txt', 'd/c.txt', 'd/e/f.txt']);
     });
 
-    it('refuses a path outside my files', async () => {
-        await expect(list(driveOf(tree).sdk, { path: '/' })).rejects.toThrow(ValidationError);
+    it.each(['/devices/PC/top', '/shared-with-me/top'])('lists every node below %s with its path', async (where) => {
+        const items = await list(driveOf(tree).sdk, { path: where });
+
+        expect(items.map((item: { path: string }) => item.path).sort()).toEqual([
+            'a.txt',
+            'd',
+            'd/c.txt',
+            'd/e',
+            'd/e/f.txt',
+        ]);
     });
+
+    it.each(['/', '/devices', '/shared-with-me', '/shared-by-me', '/trash', '/photos-trash'])(
+        'refuses %s, where plain list lists no folder',
+        async (where) => {
+            await expect(list(driveOf(tree).sdk, { path: where })).rejects.toThrow(ValidationError);
+        },
+    );
 });
 
 describe('filesystem list without --recursive', () => {
