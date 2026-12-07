@@ -120,13 +120,35 @@ export class CommandFileSystemUpload implements Command {
             type: 'string',
             multiple: true,
             default: [],
-            help: 'Leave out folders inside the uploaded folders whose name matches this pattern (* matches any characters). Can be given more than once.',
+            help: 'Leave out folders inside the uploaded folders whose name matches this pattern (* matches any characters, ? one character, [abc] or [a-c] one of them, [!abc] any other). Can be given more than once.',
         },
         'exclude-file': {
             type: 'string',
             multiple: true,
             default: [],
-            help: 'Leave out files inside the uploaded folders whose name matches this pattern (* matches any characters). Can be given more than once.',
+            help: 'Leave out files inside the uploaded folders whose name matches this pattern (* matches any characters, ? one character, [abc] or [a-c] one of them, [!abc] any other). Can be given more than once.',
+        },
+        'exclude-folder-regex': {
+            type: 'string',
+            multiple: true,
+            default: [],
+            help: 'Leave out folders inside the uploaded folders when this regular expression matches anywhere in their name. Can be given more than once.',
+        },
+        'exclude-file-regex': {
+            type: 'string',
+            multiple: true,
+            default: [],
+            help: 'Leave out files inside the uploaded folders when this regular expression matches anywhere in their name. Can be given more than once.',
+        },
+        'exclude-files-before': {
+            type: 'string',
+            default: '',
+            help: 'Leave out files inside the uploaded folders that were last modified before this time (ISO 8601, for example 2026-12-01T00:00:00Z). Folders are never left out by age.',
+        },
+        'skip-links': {
+            type: 'boolean',
+            default: false,
+            help: 'Skip symbolic links and other entries that are not plain files or folders inside the uploaded folders, instead of failing.',
         },
     };
 
@@ -145,6 +167,10 @@ export class CommandFileSystemUpload implements Command {
             'progress-lines': progressLines,
             'exclude-folder': excludeFolders,
             'exclude-file': excludeFiles,
+            'exclude-folder-regex': excludeFolderRegexes,
+            'exclude-file-regex': excludeFileRegexes,
+            'exclude-files-before': excludeFilesBefore,
+            'skip-links': skipLinks,
         },
     }: ActionArgs) {
         if (args.length < 2) {
@@ -189,7 +215,14 @@ export class CommandFileSystemUpload implements Command {
             startFile: async (item) => {
                 return await this.uploadFile(ctx, item);
             },
-        }, { folders: excludeFolders, files: excludeFiles });
+        }, {
+            folders: excludeFolders,
+            files: excludeFiles,
+            folderRegexes: excludeFolderRegexes,
+            fileRegexes: excludeFileRegexes,
+            filesBefore: parseFilesBefore(excludeFilesBefore),
+            skipLinks,
+        });
 
         const ctx: UploadContext = {
             logger,
@@ -338,6 +371,17 @@ export class CommandFileSystemUpload implements Command {
             }
         }
     }
+}
+
+function parseFilesBefore(value: string): Date | undefined {
+    if (!value) {
+        return undefined;
+    }
+    const time = new Date(value);
+    if (Number.isNaN(time.getTime())) {
+        throw new ValidationError(`Invalid time for --exclude-files-before: ${value}`);
+    }
+    return time;
 }
 
 export async function getFileMetadata(

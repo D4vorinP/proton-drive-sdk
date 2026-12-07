@@ -130,16 +130,33 @@ function getItemUid(item: QueueItem<unknown>): string | undefined {
 export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
     private readonly excludedFolders: RegExp[];
     private readonly excludedFiles: RegExp[];
+    private readonly filesBefore?: Date;
+    private readonly skipLinks: boolean;
 
     constructor(
         logger: Logger,
         summary: TransferSummary,
         handlers: TransferQueueHandlers<{ parentNode: NodeEntity }>,
-        exclude: { folders?: string[]; files?: string[] } = {},
+        exclude: {
+            folders?: string[];
+            files?: string[];
+            folderRegexes?: string[];
+            fileRegexes?: string[];
+            filesBefore?: Date;
+            skipLinks?: boolean;
+        } = {},
     ) {
         super(logger, summary, handlers);
-        this.excludedFolders = (exclude.folders ?? []).map(namePattern);
-        this.excludedFiles = (exclude.files ?? []).map(namePattern);
+        this.excludedFolders = [
+            ...(exclude.folders ?? []).map(namePattern),
+            ...(exclude.folderRegexes ?? []).map(compileRegex),
+        ];
+        this.excludedFiles = [
+            ...(exclude.files ?? []).map(namePattern),
+            ...(exclude.fileRegexes ?? []).map(compileRegex),
+        ];
+        this.filesBefore = exclude.filesBefore;
+        this.skipLinks = exclude.skipLinks ?? false;
     }
 
     async enqueueLocalPaths(localPaths: string[], parentNode: NodeEntity): Promise<void> {
@@ -159,12 +176,16 @@ export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
         }
         const entries = await readdir(absolutePath, { withFileTypes: true });
         for (const ent of entries) {
-            if (ent.name === '.' || ent.name === '..' || this.isExcluded(ent)) {
+            if (ent.name === '.' || ent.name === '..' || this.isSkippedLink(ent) || this.isExcluded(ent)) {
                 continue;
             }
             const childPath = path.join(absolutePath, ent.name);
             await this.enqueueLocalPath(childPath, parentNode, parentStats.dev);
         }
+    }
+
+    private isSkippedLink(ent: Dirent): boolean {
+        return this.skipLinks && !ent.isFile() && !ent.isDirectory();
     }
 
     private isExcluded(ent: Dirent): boolean {
@@ -182,6 +203,10 @@ export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
         if (stats.isDirectory()) {
             this.enqueueItem({ kind: 'directory', localPath: absolutePath, parentNode, baseName });
         } else if (stats.isFile()) {
+            // Like the name options, age only judges what is inside an uploaded folder.
+            if (parentDevice !== undefined && this.filesBefore && stats.mtimeMs < this.filesBefore.getTime()) {
+                return;
+            }
             this.enqueueItem({ kind: 'file', localPath: absolutePath, parentNode, baseName });
         } else {
             throw new ValidationError(`Not a regular file or directory: ${absolutePath}`);
@@ -189,9 +214,73 @@ export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
     }
 }
 
+function compileRegex(pattern: string): RegExp {
+    try {
+        return new RegExp(pattern);
+    } catch (error: unknown) {
+        throw new ValidationError(`Invalid regular expression: ${pattern}`, undefined, { cause: error });
+    }
+}
+
+// Same wildcards as Python's fnmatch.translate, so the app and the fork agree on every name.
 function namePattern(pattern: string): RegExp {
-    const parts = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
-    return new RegExp(`^${parts.join('.*')}$`, 's');
+    const chars = Array.from(pattern);
+    const parts: string[] = [];
+    for (let i = 0; i < chars.length; i++) {
+        const char = chars[i]!;
+        if (char === '*') {
+            if (parts.at(-1) !== '.*') {
+                parts.push('.*');
+            }
+        } else if (char === '?') {
+            parts.push('.');
+        } else if (char === '[') {
+            const set = wildcardSet(chars, i + 1);
+            if (set) {
+                parts.push(set.source);
+                i = set.end;
+            } else {
+                parts.push('\\[');
+            }
+        } else {
+            parts.push(char.replace(/[.+^${}()|\]\\]/g, '\\$&'));
+        }
+    }
+    return new RegExp(`^${parts.join('')}$`, 'su');
+}
+
+function wildcardSet(chars: string[], start: number): { source: string; end: number } | undefined {
+    let end = start;
+    if (chars[end] === '!') {
+        end++;
+    }
+    if (chars[end] === ']') {
+        end++;
+    }
+    while (end < chars.length && chars[end] !== ']') {
+        end++;
+    }
+    if (end >= chars.length) {
+        return undefined;
+    }
+    const negated = chars[start] === '!';
+    const members = chars.slice(negated ? start + 1 : start, end);
+    const escape = (char: string) => char.replace(/[\\\]\[^-]/, '\\$&');
+    const items: string[] = [];
+    for (let i = 0; i < members.length; ) {
+        if (i + 2 < members.length && members[i + 1] === '-') {
+            const [from, to] = [members[i]!, members[i + 2]!];
+            if (from.codePointAt(0)! <= to.codePointAt(0)!) {
+                items.push(`${escape(from)}-${escape(to)}`);
+            }
+            i += 3;
+        } else {
+            items.push(escape(members[i]!));
+            i++;
+        }
+    }
+    const source = items.length === 0 ? (negated ? '.' : '(?!)') : `[${negated ? '^' : ''}${items.join('')}]`;
+    return { source, end };
 }
 
 function assertLocalPathIsUploadable(absolutePath: string, stats: Stats): void {

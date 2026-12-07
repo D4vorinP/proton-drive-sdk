@@ -5,6 +5,7 @@ import path from 'node:path';
 import { MemberRole, NodeEntity, NodeType, ProtonDriveClient, ValidationError } from '@protontech/drive-sdk';
 import { getMockLogger } from '@protontech/drive-sdk/tests/logger';
 
+import leaveOutCases from './leaveOutCases.json';
 import { DownloadQueue, MAX_CONCURRENT_ITEMS, QueueItem, UploadQueue } from './transferQueue';
 import { TransferSummary } from './transferSummary';
 
@@ -412,6 +413,148 @@ describe('UploadQueue', () => {
         );
         await q.enqueueLocalDirectoryChildren('/parent', parent);
         expect(q['queue'].map((item) => item.baseName)).toEqual(['@todo.md', 'x#recycle', 'mail@home.txt', 'b.tmp']);
+    });
+
+    describe('leave-out case table', () => {
+        function excludeFromLine(line: string) {
+            const folderLine = line.endsWith('/');
+            const body = folderLine ? line.slice(0, -1) : line;
+            const isRegex = body.startsWith('re:');
+            const pattern = isRegex ? body.slice('re:'.length) : body;
+            const key = `${folderLine ? 'folder' : 'file'}${isRegex ? 'Regexes' : 's'}` as
+                | 'folders'
+                | 'files'
+                | 'folderRegexes'
+                | 'fileRegexes';
+            return { [key]: [pattern] };
+        }
+
+        it.each(leaveOutCases)(
+            '$line on $name (folder: $folder) is left out: $left',
+            async ({ line, name, folder, left }) => {
+                const kid = { name, isDirectory: () => folder, isFile: () => !folder } as Dirent;
+                lstatMock.mockResolvedValueOnce(mockDirLstatResult(42));
+                readdirMock.mockResolvedValueOnce([kid] as unknown as ReaddirDirents);
+                lstatMock.mockResolvedValue(folder ? mockDirLstatResult(42) : mockFileLstatResult(42));
+                const q = new SeededUploadQueue(
+                    getMockLogger(),
+                    testSummary(),
+                    { onDirectory: jest.fn(async () => true), startFile: jest.fn(async () => 0) },
+                    excludeFromLine(line),
+                );
+                await q.enqueueLocalDirectoryChildren('/parent', parent);
+                expect(q['queue'].map((item) => item.baseName)).toEqual(left ? [] : [name]);
+            },
+        );
+    });
+
+    it('a regular expression that does not compile throws a ValidationError naming it', () => {
+        const handlers = { onDirectory: jest.fn(async () => true), startFile: jest.fn(async () => 0) };
+        expect(() => new UploadQueue(getMockLogger(), testSummary(), handlers, { fileRegexes: ['('] })).toThrow(
+            ValidationError,
+        );
+        expect(() => new UploadQueue(getMockLogger(), testSummary(), handlers, { folderRegexes: ['(('] })).toThrow(
+            '((',
+        );
+    });
+
+    describe('files changed before a cutoff', () => {
+        const cutoff = new Date('2026-12-01T00:00:00Z');
+        const fileStats = (mtimeMs: number) =>
+            ({ ...mockFileLstatResult(42), mtimeMs }) as Awaited<ReturnType<typeof lstat>>;
+        const dirStats = (mtimeMs: number) =>
+            ({ ...mockDirLstatResult(42), mtimeMs }) as Awaited<ReturnType<typeof lstat>>;
+        const handlers = { onDirectory: jest.fn(async () => true), startFile: jest.fn(async () => 0) };
+
+        it('are left out, and folders never', async () => {
+            const file = (name: string) => ({ name, isDirectory: () => false, isFile: () => true }) as Dirent;
+            const folder = (name: string) => ({ name, isDirectory: () => true, isFile: () => false }) as Dirent;
+            lstatMock.mockResolvedValueOnce(mockDirLstatResult(42));
+            readdirMock.mockResolvedValueOnce([
+                file('before.txt'),
+                file('at.txt'),
+                folder('old'),
+            ] as unknown as ReaddirDirents);
+            lstatMock
+                .mockResolvedValueOnce(fileStats(cutoff.getTime() - 1))
+                .mockResolvedValueOnce(fileStats(cutoff.getTime()))
+                .mockResolvedValueOnce(dirStats(0));
+            const q = new SeededUploadQueue(getMockLogger(), testSummary(), handlers, { filesBefore: cutoff });
+            await q.enqueueLocalDirectoryChildren('/parent', parent);
+            expect(q['queue'].map((item) => [item.kind, item.baseName])).toEqual([
+                ['file', 'at.txt'],
+                ['directory', 'old'],
+            ]);
+        });
+
+        it('are not judged at the top level, only inside an uploaded folder', async () => {
+            lstatMock.mockResolvedValueOnce(fileStats(0));
+            const q = new SeededUploadQueue(getMockLogger(), testSummary(), handlers, { filesBefore: cutoff });
+            await q.enqueueLocalPaths(['/tmp/old.txt'], parent);
+            expect(q['queue'].map((item) => item.baseName)).toEqual(['old.txt']);
+        });
+    });
+
+    describe('skipLinks', () => {
+        const entry = (name: string, kind: 'file' | 'link' | 'fifo') =>
+            ({
+                name,
+                isDirectory: () => false,
+                isFile: () => kind === 'file',
+                isSymbolicLink: () => kind === 'link',
+                isFIFO: () => kind === 'fifo',
+            }) as Dirent;
+        const handlers = { onDirectory: jest.fn(async () => true), startFile: jest.fn(async () => 0) };
+        const linkStats = {
+            dev: 42,
+            isDirectory: () => false,
+            isFile: () => false,
+            isSymbolicLink: () => true,
+        } as unknown as Awaited<ReturnType<typeof lstat>>;
+
+        it('a link inside a folder is skipped and the rest uploads', async () => {
+            lstatMock.mockResolvedValueOnce(mockDirLstatResult(42));
+            readdirMock.mockResolvedValueOnce([
+                entry('a.txt', 'file'),
+                entry('link', 'link'),
+                entry('b.txt', 'file'),
+            ] as unknown as ReaddirDirents);
+            lstatMock.mockResolvedValue(mockFileLstatResult(42));
+            const summary = testSummary();
+            const q = new SeededUploadQueue(getMockLogger(), summary, handlers, { skipLinks: true });
+            await q.enqueueLocalDirectoryChildren('/parent', parent);
+            expect(q['queue'].map((item) => item.baseName)).toEqual(['a.txt', 'b.txt']);
+            expect(summaryAsJson(summary)).toMatchObject({ skippedItems: 0, failedItems: 0 });
+        });
+
+        it('anything else that is not a plain file or folder is skipped too', async () => {
+            lstatMock.mockResolvedValueOnce(mockDirLstatResult(42));
+            readdirMock.mockResolvedValueOnce([
+                entry('pipe', 'fifo'),
+                entry('a.txt', 'file'),
+            ] as unknown as ReaddirDirents);
+            lstatMock.mockResolvedValue(mockFileLstatResult(42));
+            const q = new SeededUploadQueue(getMockLogger(), testSummary(), handlers, { skipLinks: true });
+            await q.enqueueLocalDirectoryChildren('/parent', parent);
+            expect(q['queue'].map((item) => item.baseName)).toEqual(['a.txt']);
+        });
+
+        it('without it a link inside a folder still throws', async () => {
+            lstatMock.mockResolvedValueOnce(mockDirLstatResult(42));
+            readdirMock.mockResolvedValueOnce([
+                entry('a.txt', 'file'),
+                entry('link', 'link'),
+            ] as unknown as ReaddirDirents);
+            lstatMock.mockResolvedValueOnce(mockFileLstatResult(42)).mockResolvedValueOnce(linkStats);
+            const q = new SeededUploadQueue(getMockLogger(), testSummary(), handlers);
+            await expect(q.enqueueLocalDirectoryChildren('/parent', parent)).rejects.toThrow(ValidationError);
+        });
+
+        it('a top-level path that is a link still throws', async () => {
+            lstatMock.mockResolvedValueOnce(linkStats);
+            const q = new SeededUploadQueue(getMockLogger(), testSummary(), handlers, { skipLinks: true });
+            await expect(q.enqueueLocalPaths(['/tmp/alink'], parent)).rejects.toThrow(ValidationError);
+        });
     });
 
     it('enqueueLocalDirectoryChildren rejects children on another device (mount point)', async () => {

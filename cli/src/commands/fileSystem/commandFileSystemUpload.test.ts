@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import {
     MemberRole,
     NodeEntity,
@@ -294,11 +298,107 @@ describe('uploadFile outcome', () => {
 });
 
 describe('exclude options', () => {
-    it.each(['exclude-folder', 'exclude-file'])('%s can be given more than once', (name) => {
-        expect(new CommandFileSystemUpload().options[name]).toMatchObject({
-            type: 'string',
-            multiple: true,
-            default: [],
+    it.each(['exclude-folder', 'exclude-file', 'exclude-folder-regex', 'exclude-file-regex'])(
+        '%s can be given more than once',
+        (name) => {
+            expect(new CommandFileSystemUpload().options[name]).toMatchObject({
+                type: 'string',
+                multiple: true,
+                default: [],
+            });
+        },
+    );
+
+    it('exclude-files-before takes one time and skip-links is a flag', () => {
+        const { options } = new CommandFileSystemUpload();
+        expect(options['exclude-files-before']).toMatchObject({ type: 'string' });
+        expect(options['exclude-files-before']).not.toHaveProperty('multiple', true);
+        expect(options['skip-links']).toMatchObject({ type: 'boolean', default: false });
+    });
+});
+
+describe('leaving files out', () => {
+    const logger = getMockLogger();
+
+    function upload(sourceDir: string, options: Record<string, unknown>) {
+        const command = new CommandFileSystemUpload();
+        const defaults = Object.fromEntries(
+            Object.entries(command.options).map(([name, option]) => [name, option.default]),
+        );
+        const uploadFile = jest.spyOn(command as any, 'uploadFile').mockResolvedValue(1);
+        const sdk = { createFolder: jest.fn(async (_parent: NodeEntity, name: string) => mockFolderNode(name, name)) };
+        const result = command.action({
+            logger,
+            sdk,
+            paths: { getNode: async () => mockFolderNode('Drive', 'd1') },
+            args: [sourceDir, '/Drive'],
+            options: { ...defaults, json: true, 'skip-thumbnails': true, ...options },
+        } as any);
+        return { sdk, uploadFile, result };
+    }
+
+    function uploadedNames(uploadFile: jest.SpyInstance) {
+        return uploadFile.mock.calls.map(([, item]) => (item as QueueItemFile<unknown>).baseName).sort();
+    }
+
+    it('a regular expression that does not compile ends the upload before anything is sent', async () => {
+        const { sdk, uploadFile, result } = upload('/src', { 'exclude-file-regex': ['('] });
+        await expect(result).rejects.toThrow(ValidationError);
+        await expect(result).rejects.toThrow('(');
+        expect(uploadFile).not.toHaveBeenCalled();
+        expect(sdk.createFolder).not.toHaveBeenCalled();
+    });
+
+    it('a time that does not parse ends the upload before anything is sent', async () => {
+        const { sdk, uploadFile, result } = upload('/src', { 'exclude-files-before': 'last week' });
+        await expect(result).rejects.toThrow(ValidationError);
+        await expect(result).rejects.toThrow('last week');
+        expect(uploadFile).not.toHaveBeenCalled();
+        expect(sdk.createFolder).not.toHaveBeenCalled();
+    });
+
+    describe('in a real folder', () => {
+        const recent = new Date('2026-06-01T00:00:00Z');
+        const old = new Date('2020-01-01T00:00:00Z');
+        let root: string;
+
+        beforeEach(() => {
+            root = mkdtempSync(path.join(tmpdir(), 'leave-out-'));
+            const put = (name: string, mtime: Date) => {
+                const file = path.join(root, name);
+                writeFileSync(file, 'x');
+                utimesSync(file, mtime, mtime);
+            };
+            put('a.txt', recent);
+            put('b.log', recent);
+            put('old.txt', old);
+            mkdirSync(path.join(root, 'cache-1'));
+            put(path.join('cache-1', 'inner.txt'), recent);
+            mkdirSync(path.join(root, 'docs'));
+            put(path.join('docs', 'c.txt'), recent);
+            symlinkSync(path.join(root, 'docs'), path.join(root, 'link'), 'junction');
+        });
+
+        afterEach(() => {
+            rmSync(root, { recursive: true, force: true });
+        });
+
+        it('hands every option to the walk', async () => {
+            const log = jest.spyOn(console, 'log').mockImplementation();
+            const { sdk, uploadFile, result } = upload(root, {
+                'exclude-file-regex': ['\\.log$'],
+                'exclude-folder-regex': ['^cache-\\d+$'],
+                'exclude-files-before': '2026-01-01T00:00:00Z',
+                'skip-links': true,
+            });
+            await result;
+            const summary = JSON.parse(log.mock.calls[0]![0] as string);
+            log.mockRestore();
+            expect(uploadedNames(uploadFile)).toEqual(['a.txt', 'c.txt']);
+            expect(sdk.createFolder.mock.calls.map(([, name]) => name).sort()).toEqual(
+                [path.basename(root), 'docs'].sort(),
+            );
+            expect(summary).toMatchObject({ failedItems: 0, skippedItems: 0 });
         });
     });
 });

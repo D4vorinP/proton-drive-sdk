@@ -1,0 +1,200 @@
+[
+    {
+        "line": "*.tmp",
+        "name": "a.tmp",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "*.tmp",
+        "name": "a.tmpx",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "*.tmp",
+        "name": "A.TMP",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "*.tmp",
+        "name": "a.tmp",
+        "folder": true,
+        "left": false
+    },
+    {
+        "line": "?.log",
+        "name": "a.log",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "?.log",
+        "name": "ab.log",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "?.log",
+        "name": ".log",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "?.log",
+        "name": "😀.log",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "[ab].txt",
+        "name": "a.txt",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "[ab].txt",
+        "name": "c.txt",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "[a-c].txt",
+        "name": "b.txt",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "[a-c].txt",
+        "name": "d.txt",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "[!a].txt",
+        "name": "b.txt",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "[!a].txt",
+        "name": "a.txt",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "Thumbs.db",
+        "name": "Thumbs.db",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "Thumbs.db",
+        "name": "thumbs.db",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "a.b",
+        "name": "a.b",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "a.b",
+        "name": "axb",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "(a)+.txt",
+        "name": "(a)+.txt",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "(a)+.txt",
+        "name": "a+.txt",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "a*b*c",
+        "name": "aXbYc",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "a*b*c",
+        "name": "aXbY",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "re:^IMG_\\d{4}\\.dng$",
+        "name": "IMG_4398.dng",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "re:^IMG_\\d{4}\\.dng$",
+        "name": "IMG_43.dng",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "re:\\.log$",
+        "name": "x.log",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "re:\\.log$",
+        "name": "x.log.1",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "re:log",
+        "name": "catalog.txt",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "re:^\\d$",
+        "name": "5",
+        "folder": false,
+        "left": true
+    },
+    {
+        "line": "re:^\\d$",
+        "name": "٣",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "cache/",
+        "name": "cache",
+        "folder": true,
+        "left": true
+    },
+    {
+        "line": "cache/",
+        "name": "cache",
+        "folder": false,
+        "left": false
+    },
+    {
+        "line": "re:^cache-\\d+$/",
+        "name": "cache-12",
+        "folder": true,
+        "left": true
+    },
+    {
+        "line": "re:^cache-\\d+$/",
+        "name": "cache-12",
+        "folder": false,
+        "left": false
+    }
+]
