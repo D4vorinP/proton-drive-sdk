@@ -3,10 +3,9 @@ import { ValidationError } from '@protontech/drive-sdk';
 import { type ActionArgs, type Command, Options, PathType } from '../../cli';
 import { createLocalFolder, type DownloadContext, downloadRemoteFile, ensureDirectory } from './downloadOperations';
 import { assertValidDownloadRoot } from './downloadPathValidation';
-import { createJsonLineProgress } from './jsonLineProgress';
+import { createProgress } from './jsonLineProgress';
 import { resolveLocalPaths } from './localPath';
 import { ConflictChoice, getConflictChoicesHelp, TransferConflictResolver } from './transferConflictResolver';
-import { createTransferProgress } from './transferProgress';
 import { DownloadQueue } from './transferQueue';
 import { TransferSummary } from './transferSummary';
 
@@ -76,11 +75,7 @@ export class CommandFileSystemDownload implements Command {
         await ensureDirectory(downloadRoot);
 
         const summary = new TransferSummary('download');
-        const progress = json
-            ? progressLines
-                ? createJsonLineProgress((line) => process.stderr.write(line))
-                : undefined
-            : createTransferProgress(() => summary.formatProgressLine());
+        const progress = createProgress(json, progressLines, summary);
 
         const conflictResolver = new TransferConflictResolver(logger, {
             fileStrategyChoices: FILE_CONFLICT_STRATEGIES,

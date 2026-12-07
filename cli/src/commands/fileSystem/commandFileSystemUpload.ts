@@ -20,13 +20,8 @@ import {
     getConflictChoicesHelp,
     TransferConflictResolver,
 } from './transferConflictResolver';
-import { createJsonLineProgress } from './jsonLineProgress';
-import {
-    createTransferProgress,
-    FileOutcome,
-    TransferProgressInterface,
-    TransferProgressItem,
-} from './transferProgress';
+import { createProgress } from './jsonLineProgress';
+import { FileOutcome, TransferProgressInterface, TransferProgressItem } from './transferProgress';
 import { type QueueItemDirectory, type QueueItemFile, UploadQueue } from './transferQueue';
 import { TransferSummary } from './transferSummary';
 
@@ -170,11 +165,7 @@ export class CommandFileSystemUpload implements Command {
         const parentNode = await paths.getNode(parentPathString, SUPPORTED_REMOTE_PATH_TYPES);
 
         const summary = new TransferSummary('upload');
-        const progress = json
-            ? progressLines
-                ? createJsonLineProgress((line) => process.stderr.write(line))
-                : undefined
-            : createTransferProgress(() => summary.formatProgressLine());
+        const progress = createProgress(json, progressLines, summary);
 
         const conflictResolver = new TransferConflictResolver(logger, {
             fileStrategyChoices: FILE_CONFLICT_STRATEGIES,

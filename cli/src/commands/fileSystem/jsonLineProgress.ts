@@ -1,4 +1,10 @@
-import type { FileOutcome, TransferProgressInterface, TransferProgressItem } from './transferProgress';
+import {
+    createTransferProgress,
+    type FileOutcome,
+    type TransferProgressInterface,
+    type TransferProgressItem,
+} from './transferProgress';
+import type { TransferSummary } from './transferSummary';
 
 export function createJsonLineProgress(write: (line: string) => void): TransferProgressInterface {
     return {
@@ -27,4 +33,15 @@ export function createJsonLineProgress(write: (line: string) => void): TransferP
         resume: () => {},
         dispose: () => {},
     };
+}
+
+export function createProgress(
+    json: boolean,
+    progressLines: boolean,
+    summary: TransferSummary,
+): TransferProgressInterface | undefined {
+    if (!json) {
+        return createTransferProgress(() => summary.formatProgressLine());
+    }
+    return progressLines ? createJsonLineProgress((line) => process.stderr.write(line)) : undefined;
 }

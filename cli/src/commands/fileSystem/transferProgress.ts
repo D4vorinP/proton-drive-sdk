@@ -1,4 +1,4 @@
-import { formatSize, sanitizeTerminalText } from 'src/cli/formatters';
+import { formatSize, sanitizeTerminalText } from '../../cli/formatters';
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
