@@ -17,6 +17,10 @@ import {
     sanitizeTerminalText,
 } from '../../cli';
 
+const FOLDERS_LISTED_AT_ONCE = 4;
+
+type Listed = { node: NodeEntity; path: string | null };
+
 export class CommandFileSystemList implements Command {
     group = 'filesystem';
     name = 'list';
@@ -30,14 +34,23 @@ export class CommandFileSystemList implements Command {
             allowedValues: Object.values(NodeType),
             help: 'Type of the node to filter by.',
         },
+        recursive: {
+            type: 'boolean',
+            short: 'r',
+            default: false,
+            help: 'List every folder below the path too; each item carries its path below that folder.',
+        },
     };
 
-    async action({ sdk, photosSdk, paths, args: [pathString], options: { json, type } }: ActionArgs) {
+    async action({ sdk, photosSdk, paths, args: [pathString], options: { json, type, recursive } }: ActionArgs) {
         const path = paths.getPath(pathString);
 
         const nodeType = type ? Object.entries(NodeType).find(([, value]) => value === type)?.[1] : undefined;
         if (type && !nodeType) {
             throw new ValidationError(`Invalid node type: ${type}`);
+        }
+        if (recursive && path.type !== PathType.MyFiles) {
+            throw new ValidationError('Use --recursive with a path in /my-files');
         }
 
         switch (path.type) {
@@ -46,7 +59,11 @@ export class CommandFileSystemList implements Command {
                 await printIterable(rootPaths, json, (item) => console.log(sanitizeTerminalText(item.path)));
                 break;
             case PathType.MyFiles:
-                await this.printChildren(sdk, paths, pathString, { json, nodeType });
+                if (recursive) {
+                    await this.printTree(sdk, paths, pathString, { json, nodeType });
+                } else {
+                    await this.printChildren(sdk, paths, pathString, { json, nodeType });
+                }
                 break;
             case PathType.Devices:
                 if (path.fullPath === `/${PathType.Devices}`) {
@@ -118,6 +135,21 @@ export class CommandFileSystemList implements Command {
         await printIterable(childrenIterator, options.json, (node) => this.printNodeHuman(node));
     }
 
+    private async printTree(
+        sdk: ProtonDriveClient,
+        paths: Paths,
+        pathString: string,
+        options: { json: boolean; nodeType?: NodeType },
+    ) {
+        const top = await paths.getNode(pathString);
+        await printIterable(
+            walkTree(sdk, top, options.nodeType),
+            options.json,
+            (item) => this.printNodeHuman(item.node, item.path ?? undefined),
+            (item) => ({ ...item.node, path: item.path }),
+        );
+    }
+
     private async printSharedNodes(sdk: ProtonDriveClient | ProtonDrivePhotosClient, options: { json: boolean }) {
         await printIterable(sdk.iterateSharedNodes(), options.json, (node) => this.printNodeHuman(node));
     }
@@ -130,7 +162,7 @@ export class CommandFileSystemList implements Command {
         await printIterable(sdk.iterateTrashedNodes(), options.json, (node) => this.printNodeHuman(node));
     }
 
-    private printNodeHuman(node: NodeEntity): void {
+    private printNodeHuman(node: NodeEntity, label?: string): void {
         const type = node.type === 'file' ? '📄' : '🗂️';
         const sharedFlag = node.isShared ? '🔗' : '  '; // Two spaces to align with the shared icon.
         const permissionFlag = formatMemberRole(node.directRole);
@@ -138,7 +170,7 @@ export class CommandFileSystemList implements Command {
         const created = formatDate(node.creationTime, true);
         const claimedSize = getClaimedSize(node);
         const size = claimedSize ? formatSize(claimedSize, true) : '-';
-        const name = getName(node);
+        const name = label ?? getName(node);
         console.log(sanitizeTerminalText(`${type}${sharedFlag}${permissionFlag} ${author} ${created} ${size} ${name}`));
     }
 
@@ -146,5 +178,31 @@ export class CommandFileSystemList implements Command {
         console.log(
             sanitizeTerminalText(`${device.type} ${device.name.ok ? device.name.value : device.name.error.name}`),
         );
+    }
+}
+
+async function* walkTree(sdk: ProtonDriveClient, top: NodeEntity, nodeType?: NodeType): AsyncGenerator<Listed> {
+    const waiting = [{ folder: top, path: '' }];
+    const listing = new Map<number, Promise<{ id: number; path: string; children: NodeEntity[] }>>();
+    let lastId = 0;
+    while (waiting.length > 0 || listing.size > 0) {
+        for (const { folder, path } of waiting.splice(0, FOLDERS_LISTED_AT_ONCE - listing.size)) {
+            const id = ++lastId;
+            const job = Array.fromAsync(sdk.iterateFolderChildren(folder)).then((children) => ({ id, path, children }));
+            // The first failure ends the walk; this keeps a later one from crashing the process.
+            job.catch(() => {});
+            listing.set(id, job);
+        }
+        const { id, path, children } = await Promise.race(listing.values());
+        listing.delete(id);
+        for (const child of children) {
+            const childPath = child.name.ok ? path + child.name.value : null;
+            if (childPath !== null && child.type === NodeType.Folder) {
+                waiting.push({ folder: child, path: `${childPath}/` });
+            }
+            if (!nodeType || child.type === nodeType) {
+                yield { node: child, path: childPath };
+            }
+        }
     }
 }
