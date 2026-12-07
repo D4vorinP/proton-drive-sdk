@@ -463,6 +463,102 @@ describe('downloadRemoteFile', () => {
         expect(progressItem.onFinished).toHaveBeenCalledWith('failed');
     });
 
+    function jsonLines() {
+        const lines: string[] = [];
+        return {
+            progress: createJsonLineProgress((line) => lines.push(line)),
+            told: () => lines.map((line) => JSON.parse(line).progress),
+        };
+    }
+
+    it('writes a skipped line for a Proton document', async () => {
+        const item = fileItem('doc.proton', {
+            remoteNode: mockFileNode('doc.proton', 'doc', { mediaType: 'application/vnd.proton.doc' }),
+        });
+        const { progress, told } = jsonLines();
+
+        await expect(downloadRemoteFile(downloadContext({ progress }), item)).resolves.toBe(false);
+
+        expect(told()).toEqual([
+            { path: item.localPath, size: 0, sent: 0 },
+            { path: item.localPath, size: 0, sent: 0, done: 'skipped' },
+        ]);
+    });
+
+    it('writes a skipped line when a file conflict is skipped', async () => {
+        statMock.mockResolvedValue(mockFileStat());
+        const item = fileItem('report.txt');
+        const { progress, told } = jsonLines();
+        const conflictResolver = createConflictResolver({ forcedFileStrategy: ConflictChoice.Skip });
+
+        await expect(downloadRemoteFile(downloadContext({ progress, conflictResolver }), item)).resolves.toBe(false);
+
+        expect(told()).toEqual([
+            { path: item.localPath, size: 512, sent: 0 },
+            { path: item.localPath, size: 512, sent: 0, done: 'skipped' },
+        ]);
+    });
+
+    it('writes a failed line for a file with no revision to download', async () => {
+        const item = fileItem('report.txt', {
+            remoteNode: mockFileNode('report.txt', 'remote-file', { mediaType: 'text/plain' }),
+        });
+        const { progress, told } = jsonLines();
+
+        await expect(downloadRemoteFile(downloadContext({ progress }), item)).rejects.toThrow('No revision to download');
+
+        expect(told()).toEqual([
+            { path: item.localPath, size: 0, sent: 0 },
+            { path: item.localPath, size: 0, sent: 0, done: 'failed' },
+        ]);
+    });
+
+    it('writes a failed line for a name that cannot be a local file', async () => {
+        const item = fileItem('..');
+        const { progress, told } = jsonLines();
+
+        await expect(downloadRemoteFile(downloadContext({ progress }), item)).rejects.toBeInstanceOf(ValidationError);
+
+        expect(told().at(-1)).toEqual({ path: item.localPath, size: 512, sent: 0, done: 'failed' });
+    });
+
+    it('writes a failed line when the revision cannot be fetched', async () => {
+        const item = fileItem('report.txt');
+        const { progress, told } = jsonLines();
+        const getFileRevisionDownloader = jest.fn(async (): Promise<FileDownloader> => {
+            throw new Error('revision gone');
+        });
+
+        await expect(
+            downloadRemoteFile(downloadContext({ progress, getFileRevisionDownloader }), item),
+        ).rejects.toThrow('revision gone');
+
+        expect(told()).toEqual([
+            { path: item.localPath, size: 512, sent: 0 },
+            { path: item.localPath, size: 512, sent: 0, done: 'failed' },
+        ]);
+    });
+
+    it('writes one failed line for a download that fails after it started', async () => {
+        const downloader = {
+            downloadToStream: jest.fn(() => ({
+                completion: jest.fn().mockRejectedValue(new Error('network error')),
+            })),
+        } as unknown as FileDownloader;
+        const { progress, told } = jsonLines();
+
+        await expect(
+            downloadRemoteFile(
+                downloadContext({ progress, getFileRevisionDownloader: jest.fn(async () => downloader) }),
+                fileItem('report.txt'),
+            ),
+        ).rejects.toThrow('network error');
+
+        expect(told().filter((line) => 'done' in line)).toEqual([
+            { path: path.join(downloadRoot, 'report.txt'), size: 512, sent: 0, done: 'failed' },
+        ]);
+    });
+
     it('downloads a specific revision and verifies it against that revision', async () => {
         const item = fileItem('report.txt', {
             revision: {

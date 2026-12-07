@@ -82,10 +82,38 @@ export async function createLocalFolder(
     }
 }
 
+type Verification = { expectedSha1?: string; sha1Verified: boolean; fileSize: number };
+
+type DownloadStart = { targetPath: string; downloader: FileDownloader; verification: Verification };
+
 export async function downloadRemoteFile(
     ctx: DownloadContext,
     item: QueueItemFile<DownloadFileData>,
 ): Promise<number | false> {
+    let start: DownloadStart | false;
+    try {
+        start = await prepareDownload(ctx, item);
+    } catch (error: unknown) {
+        reportUnstarted(ctx, item, 'failed');
+        throw error;
+    }
+    if (!start) {
+        reportUnstarted(ctx, item, 'skipped');
+        return false;
+    }
+    return downloadToPath(ctx, item, start.downloader, start.targetPath, start.verification);
+}
+
+// A caller that counts files from the progress lines would otherwise wait forever for a file that never started.
+function reportUnstarted(ctx: DownloadContext, item: QueueItemFile<DownloadFileData>, outcome: FileOutcome): void {
+    const size = (item.revision ?? item.remoteNode.activeRevision)?.claimedSize ?? 0;
+    ctx.progress?.trackItem(item.baseName, size, item.localPath).onFinished(outcome);
+}
+
+async function prepareDownload(
+    ctx: DownloadContext,
+    item: QueueItemFile<DownloadFileData>,
+): Promise<DownloadStart | false> {
     if (isUnsupportedForDownload(item.remoteNode)) {
         return false;
     }
@@ -133,8 +161,7 @@ export async function downloadRemoteFile(
         };
 
         const downloader = await ctx.getFileRevisionDownloader(revision.uid);
-        const fileSize = await downloadToPath(ctx, item, downloader, targetPath, verification);
-        return fileSize;
+        return { targetPath, downloader, verification };
     }
 }
 
@@ -143,7 +170,7 @@ async function downloadToPath(
     item: QueueItemFile<DownloadFileData>,
     downloader: FileDownloader,
     localPath: string,
-    verification: { expectedSha1?: string; sha1Verified: boolean; fileSize: number },
+    verification: Verification,
 ): Promise<number> {
     assertDownloadDestination(ctx.downloadRoot, localPath);
 
@@ -187,11 +214,7 @@ async function downloadToPath(
     return file.size;
 }
 
-async function verifyDownload(
-    ctx: DownloadContext,
-    localPath: string,
-    verification: { expectedSha1?: string; sha1Verified: boolean; fileSize: number },
-): Promise<void> {
+async function verifyDownload(ctx: DownloadContext, localPath: string, verification: Verification): Promise<void> {
     const { expectedSha1, sha1Verified, fileSize } = verification;
 
     if (!expectedSha1) {
