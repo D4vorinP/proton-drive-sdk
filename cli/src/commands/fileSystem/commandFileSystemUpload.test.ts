@@ -402,3 +402,46 @@ describe('leaving files out', () => {
         });
     });
 });
+
+describe('literal paths', () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(path.join(tmpdir(), 'literal-upload-'));
+        for (const name of ['a[1].txt', 'a1.txt', 'b {x,y}.txt']) {
+            writeFileSync(path.join(root, name), 'x');
+        }
+    });
+
+    afterEach(() => {
+        rmSync(root, { recursive: true, force: true });
+    });
+
+    it('is a flag', () => {
+        expect(new CommandFileSystemUpload().options['literal-paths']).toMatchObject({
+            type: 'boolean',
+            default: false,
+        });
+    });
+
+    it('uploads each path as written, not what it matches as a pattern', async () => {
+        const command = new CommandFileSystemUpload();
+        const defaults = Object.fromEntries(
+            Object.entries(command.options).map(([name, option]) => [name, option.default]),
+        );
+        const uploadFile = jest.spyOn(command as any, 'uploadFile').mockResolvedValue(1);
+        const log = jest.spyOn(console, 'log').mockImplementation();
+
+        await command.action({
+            logger: getMockLogger(),
+            sdk: {},
+            paths: { getNode: async () => mockFolderNode('Drive', 'd1') },
+            args: [path.join(root, 'a[1].txt'), path.join(root, 'b {x,y}.txt'), '/Drive'],
+            options: { ...defaults, json: true, 'skip-thumbnails': true, 'literal-paths': true },
+        } as any);
+        log.mockRestore();
+
+        const names = uploadFile.mock.calls.map(([, item]) => (item as QueueItemFile<unknown>).baseName).sort();
+        expect(names).toEqual(['a[1].txt', 'b {x,y}.txt']);
+    });
+});

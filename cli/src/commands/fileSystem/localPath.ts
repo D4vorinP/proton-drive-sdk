@@ -11,11 +11,12 @@ const LOCAL_PATH_LOOKS_GLOBBED = /[*?\[{]/;
  * If the path is a glob, it is expanded to a list of paths.
  * If the path is relative from home, it is resolved to an absolute path.
  * @param localPath - The local path to resolve.
+ * @param options - With `literal`, the path is never read as a glob.
  * @returns A list of absolute paths.
  */
-export async function resolveLocalPaths(localPath: string): Promise<string[]> {
+export async function resolveLocalPaths(localPath: string, { literal = false } = {}): Promise<string[]> {
     const absolute = expandLeadingTilde(localPath);
-    const expanded = await expandLocalPathIfGlobbed(absolute);
+    const expanded = literal ? [absolute] : await expandLocalPathIfGlobbed(absolute);
     return expanded.map((p) => path.resolve(p));
 }
 

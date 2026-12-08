@@ -150,6 +150,11 @@ export class CommandFileSystemUpload implements Command {
             default: false,
             help: 'Skip symbolic links and other entries that are not plain files or folders inside the uploaded folders, instead of failing.',
         },
+        'literal-paths': {
+            type: 'boolean',
+            default: false,
+            help: 'Take the local paths exactly as written. Without it, a path containing * ? [ or { is expanded as a pattern.',
+        },
     };
 
     async action({
@@ -171,6 +176,7 @@ export class CommandFileSystemUpload implements Command {
             'exclude-file-regex': excludeFileRegexes,
             'exclude-files-before': excludeFilesBefore,
             'skip-links': skipLinks,
+            'literal-paths': literalPaths,
         },
     }: ActionArgs) {
         if (args.length < 2) {
@@ -236,7 +242,7 @@ export class CommandFileSystemUpload implements Command {
         };
 
         try {
-            await ctx.uploadQueue.enqueueLocalPaths(localSources, parentNode);
+            await ctx.uploadQueue.enqueueLocalPaths(localSources, parentNode, { literal: literalPaths });
             await ctx.uploadQueue.processQueue();
         } finally {
             progress?.dispose();

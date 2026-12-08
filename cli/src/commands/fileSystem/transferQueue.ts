@@ -159,9 +159,13 @@ export class UploadQueue extends TransferQueue<{ parentNode: NodeEntity }> {
         this.skipLinks = exclude.skipLinks ?? false;
     }
 
-    async enqueueLocalPaths(localPaths: string[], parentNode: NodeEntity): Promise<void> {
+    async enqueueLocalPaths(
+        localPaths: string[],
+        parentNode: NodeEntity,
+        options: { literal?: boolean } = {},
+    ): Promise<void> {
         for (const localPath of localPaths) {
-            const expanded = await resolveLocalPaths(localPath);
+            const expanded = await resolveLocalPaths(localPath, options);
             for (const absolutePath of expanded) {
                 await this.enqueueLocalPath(absolutePath, parentNode);
             }

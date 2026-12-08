@@ -45,6 +45,11 @@ export class CommandFileSystemDownload implements Command {
             default: false,
             help: 'With --json, write a JSON line to stderr for each file as it downloads.',
         },
+        'literal-paths': {
+            type: 'boolean',
+            default: false,
+            help: 'Take the local folder exactly as written. Without it, a folder containing * ? [ or { is expanded as a pattern.',
+        },
     };
 
     async action({
@@ -58,6 +63,7 @@ export class CommandFileSystemDownload implements Command {
             'file-conflict-strategy': fileConflictStrategy,
             'folder-conflict-strategy': folderConflictStrategy,
             'progress-lines': progressLines,
+            'literal-paths': literalPaths,
         },
     }: ActionArgs) {
         const remotePathStrings = args.slice(0, -1);
@@ -67,7 +73,7 @@ export class CommandFileSystemDownload implements Command {
             throw new ValidationError('At least one remote path and a local folder are required');
         }
 
-        const resolvedLocalPaths = await resolveLocalPaths(localFolder);
+        const resolvedLocalPaths = await resolveLocalPaths(localFolder, { literal: literalPaths });
         if (resolvedLocalPaths.length !== 1) {
             throw new ValidationError('Expected exactly one local path');
         }

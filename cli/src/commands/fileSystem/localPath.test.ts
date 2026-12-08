@@ -50,6 +50,21 @@ describe('localPath', () => {
             expect(result).toEqual([expectedA, expectedB]);
         });
 
+        it('takes a literal path as written, not as a pattern that matches a neighbour', async () => {
+            const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'drive-cli-local-path-literal-'));
+            await fs.writeFile(path.join(dir, 'a[1].txt'), 'x');
+            await fs.writeFile(path.join(dir, 'a1.txt'), 'y');
+
+            const result = await resolveLocalPaths(path.join(dir, 'a[1].txt'), { literal: true });
+            expect(result).toEqual([path.resolve(dir, 'a[1].txt')]);
+        });
+
+        it('takes a literal path as written when nothing is there yet', async () => {
+            const target = path.join(os.tmpdir(), 'drive-cli-not-there', 'photos {a,b} *?');
+
+            await expect(resolveLocalPaths(target, { literal: true })).resolves.toEqual([path.resolve(target)]);
+        });
+
         it('throws when a glob matches nothing', async () => {
             const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'drive-cli-local-path-empty-glob-'));
             const pattern = path.join(dir, 'no-such-*.txt');
